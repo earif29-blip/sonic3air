@@ -285,5 +285,231 @@ Module.setStatus("Downloading..."), window.onerror = function(e) {
 }
 </script>
 <script async src=sonic3air_web.js></script>
+	<script>
+(function() {
+  // 1. Ensure the game's WebGL canvas keeps its frame buffer readable
+  const origGetContext = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = function(type, attrs) {
+    if (type === 'webgl' || type === 'webgl2') {
+      attrs = Object.assign({}, attrs, { preserveDrawingBuffer: true });
+    }
+    return origGetContext.call(this, type, attrs);
+  };
+
+  // Vertex Shader
+  const VS_SOURCE = `#version 300 es
+    in vec2 a_pos;
+    out vec2 v_texCoord;
+    void main() {
+      v_texCoord = a_pos * 0.5 + 0.5;
+      v_texCoord.y = 1.0 - v_texCoord.y; // Flip Y for HTML canvas texture
+      gl_Position = vec4(a_pos, 0.0, 1.0);
+    }
+  `;
+
+  // Hyllian's xBR-lv3 Single-Pass Fragment Shader (Ported to WebGL2 GLSL ES 3.0)
+  const FS_SOURCE = `#version 300 es
+    precision highp float;
+    uniform sampler2D u_tex;
+    uniform vec2 u_texSize;
+    in vec2 v_texCoord;
+    out vec4 fragColor;
+
+    const float XBR_Y_WEIGHT = 48.0;
+    const float XBR_EQ_THRESHOLD = 15.0;
+    const float XBR_LV2_COEFFICIENT = 2.0;
+    const vec3 YUV_WEIGHT = vec3(0.299, 0.587, 0.114);
+
+    float df(vec3 A, vec3 B) {
+      return abs(dot(A - B, YUV_WEIGHT)) * XBR_Y_WEIGHT;
+    }
+
+    bool eq(vec3 A, vec3 B) {
+      return df(A, B) < XBR_EQ_THRESHOLD;
+    }
+
+    vec4 weighted_distance(vec4 a, vec4 b, vec4 c, vec4 d, vec4 e, vec4 f, vec4 g, vec4 h) {
+      return (abs(a - b) + abs(a - c) + abs(d - e) + abs(d - f) + 4.0 * abs(g - h));
+    }
+
+    void main() {
+      vec2 ps = 1.0 / u_texSize;
+      vec2 fp = fract(v_texCoord * u_texSize);
+      vec2 tc = (floor(v_texCoord * u_texSize) + 0.5) * ps;
+
+      // Sample 5x5 neighborhood around current texel
+      vec3 A1 = texture(u_tex, tc + vec2(-1.0, -2.0) * ps).rgb;
+      vec3 B1 = texture(u_tex, tc + vec2( 0.0, -2.0) * ps).rgb;
+      vec3 C1 = texture(u_tex, tc + vec2( 1.0, -2.0) * ps).rgb;
+
+      vec3 A0 = texture(u_tex, tc + vec2(-2.0, -1.0) * ps).rgb;
+      vec3 A  = texture(u_tex, tc + vec2(-1.0, -1.0) * ps).rgb;
+      vec3 B  = texture(u_tex, tc + vec2( 0.0, -1.0) * ps).rgb;
+      vec3 C  = texture(u_tex, tc + vec2( 1.0, -1.0) * ps).rgb;
+      vec3 C4 = texture(u_tex, tc + vec2( 2.0, -1.0) * ps).rgb;
+
+      vec3 D0 = texture(u_tex, tc + vec2(-2.0,  0.0) * ps).rgb;
+      vec3 D  = texture(u_tex, tc + vec2(-1.0,  0.0) * ps).rgb;
+      vec3 E  = texture(u_tex, tc).rgb;
+      vec3 F  = texture(u_tex, tc + vec2( 1.0,  0.0) * ps).rgb;
+      vec3 F4 = texture(u_tex, tc + vec2( 2.0,  0.0) * ps).rgb;
+
+      vec3 G0 = texture(u_tex, tc + vec2(-2.0,  1.0) * ps).rgb;
+      vec3 G  = texture(u_tex, tc + vec2(-1.0,  1.0) * ps).rgb;
+      vec3 H  = texture(u_tex, tc + vec2( 0.0,  1.0) * ps).rgb;
+      vec3 I  = texture(u_tex, tc + vec2( 1.0,  1.0) * ps).rgb;
+      vec3 I4 = texture(u_tex, tc + vec2( 2.0,  1.0) * ps).rgb;
+
+      vec3 G5 = texture(u_tex, tc + vec2(-1.0,  2.0) * ps).rgb;
+      vec3 H5 = texture(u_tex, tc + vec2( 0.0,  2.0) * ps).rgb;
+      vec3 I5 = texture(u_tex, tc + vec2( 1.0,  2.0) * ps).rgb;
+
+      // Luma values for corner weights
+      vec4 b = vec4(dot(B, YUV_WEIGHT), dot(D, YUV_WEIGHT), dot(H, YUV_WEIGHT), dot(F, YUV_WEIGHT)) * XBR_Y_WEIGHT;
+      vec4 c = vec4(dot(C, YUV_WEIGHT), dot(A, YUV_WEIGHT), dot(G, YUV_WEIGHT), dot(I, YUV_WEIGHT)) * XBR_Y_WEIGHT;
+      vec4 e = vec4(dot(E, YUV_WEIGHT)) * XBR_Y_WEIGHT;
+      vec4 d = b.yzwx;
+      vec4 f = b.wxyz;
+      vec4 g = c.zwxy;
+      vec4 h = b.zwxy;
+      vec4 i = c.wxyz;
+
+      vec4 i4 = vec4(dot(I4, YUV_WEIGHT), dot(C1, YUV_WEIGHT), dot(A0, YUV_WEIGHT), dot(G5, YUV_WEIGHT)) * XBR_Y_WEIGHT;
+      vec4 i5 = vec4(dot(I5, YUV_WEIGHT), dot(C4, YUV_WEIGHT), dot(A1, YUV_WEIGHT), dot(G0, YUV_WEIGHT)) * XBR_Y_WEIGHT;
+      vec4 h5 = vec4(dot(H5, YUV_WEIGHT), dot(F4, YUV_WEIGHT), dot(B1, YUV_WEIGHT), dot(D0, YUV_WEIGHT)) * XBR_Y_WEIGHT;
+      vec4 f4 = h5.yzwx;
+
+      // Edge detection and Lv3 slope interpolation
+      vec4 Ao = vec4( 1.0, -1.0, -1.0,  1.0 );
+      vec4 Bo = vec4( 1.0,  1.0, -1.0, -1.0 );
+      vec4 Co = vec4( 1.5,  0.5, -0.5,  0.5 );
+      vec4 Ax = vec4( 1.0, -1.0, -1.0,  1.0 );
+      vec4 Bx = vec4( 0.5,  2.0, -0.5, -2.0 );
+      vec4 Cx = vec4( 1.0,  1.0, -0.5,  0.0 );
+      vec4 Ay = vec4( 1.0, -1.0, -1.0,  1.0 );
+      vec4 By = vec4( 2.0,  0.5, -2.0, -0.5 );
+      vec4 Cy = vec4( 2.0,  0.0, -1.0,  0.5 );
+
+      vec4 fx      = (Ao * fp.y + Bo * fp.x);
+      vec4 fx_left = (Ax * fp.y + Bx * fp.x);
+      vec4 fx_up   = (Ay * fp.y + By * fp.x);
+
+      bvec4 interp_restriction_lv1 = and(notEqual(e, f), notEqual(e, h));
+      bvec4 interp_restriction_lv2_left = and(notEqual(e, g), notEqual(d, g));
+      bvec4 interp_restriction_lv2_up   = and(notEqual(e, c), notEqual(b, c));
+      bvec4 interp_restriction_lv3_left = and(equal(g, g), notEqual(d, g)); // Lv3 shallow slope check
+      bvec4 interp_restriction_lv3_up   = and(equal(c, c), notEqual(b, c));
+
+      vec4 wd1 = weighted_distance(e, c, g, i, h5, f4, h, f);
+      vec4 wd2 = weighted_distance(h, d, i5, f, i4, b, e, i);
+
+      bvec4 edri     = and(lessThanEqual(wd1, wd2), interp_restriction_lv1);
+      bvec4 edr      = and(lessThan(wd1, wd2), interp_restriction_lv1);
+      bvec4 edr_left = and(lessThanEqual(XBR_LV2_COEFFICIENT * abs(f - g), abs(h - c)), interp_restriction_lv2_left);
+      bvec4 edr_up   = and(lessThanEqual(XBR_LV2_COEFFICIENT * abs(h - c), abs(f - g)), interp_restriction_lv2_up);
+
+      vec4 fx45 = smoothstep(Co - 0.15, Co + 0.15, fx);
+      vec4 fx30 = smoothstep(Cx - 0.15, Cx + 0.15, fx_left);
+      vec4 fx60 = smoothstep(Cy - 0.15, Cy + 0.15, fx_up);
+
+      vec4 nc = vec4(0.0);
+      nc.x = edr.x ? (edr_left.x && edr_up.x ? max(fx30.x, fx60.x) : (edr_left.x ? fx30.x : (edr_up.x ? fx60.x : fx45.x))) : 0.0;
+      nc.y = edr.y ? (edr_left.y && edr_up.y ? max(fx30.y, fx60.y) : (edr_left.y ? fx30.y : (edr_up.y ? fx60.y : fx45.y))) : 0.0;
+      nc.z = edr.z ? (edr_left.z && edr_up.z ? max(fx30.z, fx60.z) : (edr_left.z ? fx30.z : (edr_up.z ? fx60.z : fx45.z))) : 0.0;
+      nc.w = edr.w ? (edr_left.w && edr_up.w ? max(fx30.w, fx60.w) : (edr_left.w ? fx30.w : (edr_up.w ? fx60.w : fx45.w))) : 0.0;
+
+      vec3 E0 = mix(E, mix(F, H, step(df(E, H), df(E, F))), nc.x);
+      vec3 E1 = mix(E, mix(B, F, step(df(E, F), df(E, B))), nc.y);
+      vec3 E2 = mix(E, mix(D, B, step(df(E, B), df(E, D))), nc.z);
+      vec3 E3 = mix(E, mix(H, D, step(df(E, D), df(E, H))), nc.w);
+
+      vec3 res = mix(mix(E2, E1, fp.x), mix(E3, E0, fp.x), fp.y);
+      fragColor = vec4(res, 1.0);
+    }
+  `;
+
+  function initXBR() {
+    const srcCanvas = document.querySelector('canvas');
+    if (!srcCanvas || srcCanvas.width === 0) {
+      return requestAnimationFrame(initXBR);
+    }
+
+    // Create overlay canvas
+    const outCanvas = document.createElement('canvas');
+    outCanvas.id = 'xbr-overlay';
+    Object.assign(outCanvas.style, {
+      position: 'fixed',
+      top: '0', left: '0',
+      width: '100vw', height: '100vh',
+      objectFit: 'contain',
+      pointerEvents: 'none', // Let clicks/touches pass straight through to the game
+      zIndex: '9999',
+      background: '#000'
+    });
+    document.body.appendChild(outCanvas);
+    srcCanvas.style.opacity = '0'; // Hide raw canvas while keeping it active
+
+    const gl = outCanvas.getContext('webgl2');
+    if (!gl) return;
+
+    function compile(type, src) {
+      const s = gl.createShader(type);
+      gl.shaderSource(s, src);
+      gl.compileShader(s);
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+        console.error(gl.getShaderInfoLog(s));
+      }
+      return s;
+    }
+
+    const prog = gl.createProgram();
+    gl.attachShader(prog, compile(gl.VERTEX_SHADER, VS_SOURCE));
+    gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, FS_SOURCE));
+    gl.linkProgram(prog);
+    gl.useProgram(prog);
+
+    const buf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, 1,1]), gl.STATIC_DRAW);
+
+    const posLoc = gl.getAttribLocation(prog, 'a_pos');
+    gl.enableVertexAttribArray(posLoc);
+    gl.vertexAttribPointer(posLoc, 2, gl.FLOAT, false, 0, 0);
+
+    const tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+    const texSizeLoc = gl.getUniformLocation(prog, 'u_texSize');
+
+    function render() {
+      const dpr = window.devicePixelRatio || 1;
+      const w = Math.floor(window.innerWidth * dpr);
+      const h = Math.floor(window.innerHeight * dpr);
+      if (outCanvas.width !== w || outCanvas.height !== h) {
+        outCanvas.width = w;
+        outCanvas.height = h;
+        gl.viewport(0, 0, w, h);
+      }
+
+      if (srcCanvas.width > 0 && srcCanvas.height > 0) {
+        gl.bindTexture(gl.TEXTURE_2D, tex);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, srcCanvas);
+        gl.uniform2f(texSizeLoc, srcCanvas.width, srcCanvas.height);
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      }
+      requestAnimationFrame(render);
+    }
+    requestAnimationFrame(render);
+  }
+
+  window.addEventListener('load', () => requestAnimationFrame(initXBR));
+})();
+</script>
+
 </body>
+	
 </html>
