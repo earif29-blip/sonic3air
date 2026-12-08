@@ -56,6 +56,7 @@ input[type="file"] {display: none;}
 <script src="browserfs.min.js"></script>
 <script>
 function startGame(){
+	FS.writeFile('/sonic3air/savedata/config.json', JSON.stringify({ DevMode: { Enabled: "1" } }));
 	callMain();
 	
 	//Resize canvas AFTER it starts, because it needs an inital size to work properly.
