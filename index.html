@@ -98,18 +98,13 @@ function onGameExit(){
 	var rootView = document.getElementById("root");
 	rootView.classList.remove('hidden');
 	
-	//Add file manager to existing page so we don't cause a page navigation which would enable the swipe back gesture
-	var jsRuntime = document.createElement('script');
-	jsRuntime.setAttribute('src', 'fileManagerRuntime.js');
-	document.body.appendChild(jsRuntime);
-	
-	var jsReact = document.createElement('script');
-	jsReact.setAttribute('src', 'react.js');
-	document.body.appendChild(jsReact);
-	
-	var jsFileman = document.createElement('script');
-	jsFileman.setAttribute('src', 'filemanager.js');
-	document.body.appendChild(jsFileman);
+	var scripts = ['fileManagerRuntime.js', 'react.js', 'filemanager.js'];
+	scripts.forEach(function(src) {
+		var s = document.createElement('script');
+		s.src = src;
+		s.async = false;
+		document.body.appendChild(s);
+	});
 	
 	exitRuntime();
 }
