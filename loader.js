@@ -88,6 +88,8 @@
   Module['FS_createPath']('/', 'sonic3air', true, true);
 Module['FS_createPath']('/sonic3air', 'data', true, true);
 Module['FS_createPath']('/sonic3air/data', 'font', true, true);
+  var devConfig = new TextEncoder().encode('{\n  "DevMode": {\n    "Enabled": "1"\n  }\n}');
+  Module['FS_createDataFile']('/sonic3air/config.json', null, devConfig, true, true, true);
 
       /** @constructor */
       function DataRequest(start, end, audio) {
