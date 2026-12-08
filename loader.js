@@ -88,9 +88,7 @@
   Module['FS_createPath']('/', 'sonic3air', true, true);
 Module['FS_createPath']('/sonic3air', 'data', true, true);
 Module['FS_createPath']('/sonic3air/data', 'font', true, true);
-  var devConfig = new TextEncoder().encode('{\n  "DevMode": {\n    "Enabled": "1"\n  }\n}');
-  Module['FS_createDataFile']('/sonic3air/config.json', null, devConfig, true, true, true);
-
+ 
       /** @constructor */
       function DataRequest(start, end, audio) {
         this.start = start;
@@ -109,10 +107,13 @@ Module['FS_createPath']('/sonic3air/data', 'font', true, true);
           var byteArray = this.byteArray.subarray(this.start, this.end);
           this.finish(byteArray);
         },
-        finish: function(byteArray) {
+       finish: function(byteArray) {
           var that = this;
+          if (this.name === '/sonic3air/config.json') {
+            byteArray = new TextEncoder().encode('{\n  "DevMode": {\n    "Enabled": "1"\n  }\n}');
+          }
   
-          Module['FS_createDataFile'](this.name, null, byteArray, true, true, true); // canOwn this data in the filesystem, it is a slide into the heap that will never change
+          Module['FS_createDataFile'](this.name, null, byteArray, true, true, true);
           Module['removeRunDependency']('fp ' + that.name);
   
           this.requests[this.name] = null;
